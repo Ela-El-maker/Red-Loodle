@@ -1,0 +1,289 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  EDITOR
+}
+
+enum ProjectStatus {
+  IDEA
+  PLANNING
+  ACTIVE
+  COMPLETED
+  PAUSED
+  ARCHIVED
+}
+
+enum ProjectCategory {
+  DESIGN
+  CODE
+  WRITING
+  RESEARCH
+  EXPERIMENT
+}
+
+enum ProjectVisibility {
+  PUBLIC
+  DRAFT
+  PRIVATE
+}
+
+enum ReflectionTagType {
+  PROJECT
+  CATEGORY
+  TOPIC
+}
+
+enum ReflectionVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum ContactMessageStatus {
+  UNREAD
+  READ
+}
+
+enum ActivityEventType {
+  PROJECT
+  REFLECTION
+  MESSAGE
+  SETTINGS
+  MEDIA
+  AUTH
+  SYSTEM
+}
+
+enum AdminNotificationType {
+  PROJECT
+  REFLECTION
+  MESSAGE
+  SETTINGS
+  MEDIA
+  SYSTEM
+}
+
+enum AdminNotificationStatus {
+  UNREAD
+  READ
+}
+
+model User {
+  id                 String         @id @default(cuid())
+  email              String         @unique
+  passwordHash       String
+  name               String?
+  role               UserRole       @default(ADMIN)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  createdProjects    Project[]      @relation("ProjectCreatedBy")
+  updatedProjects    Project[]      @relation("ProjectUpdatedBy")
+  uploadedAssets     ProjectAsset[] @relation("AssetUploadedBy")
+  createdReflections Reflection[]   @relation("ReflectionCreatedBy")
+  updatedReflections Reflection[]   @relation("ReflectionUpdatedBy")
+  updatedSettings    SiteSettings[] @relation("SiteSettingsUpdatedBy")
+  updatedHomePages   HomePageContent[]  @relation("HomePageContentUpdatedBy")
+  updatedAboutPages  AboutPageContent[] @relation("AboutPageContentUpdatedBy")
+  passwordResetCodes PasswordResetCode[]
+}
+
+model Project {
+  id            String            @id @default(cuid())
+  slug          String            @unique
+  title         String
+  summary       String
+  status        ProjectStatus
+  category      ProjectCategory
+  visibility    ProjectVisibility @default(DRAFT)
+  dateStarted   String?
+  year          Int
+  duration      String?
+  role          String?
+  tools         String[]
+  coverImageUrl String?
+  liveUrl       String?
+  repoUrl       String?
+  caseStudyUrl  String?
+  publishedAt   DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  createdById   String?
+  updatedById   String?
+  createdBy     User?             @relation("ProjectCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy     User?             @relation("ProjectUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  content       ProjectContent?
+  assets        ProjectAsset[]
+
+  @@index([visibility, status])
+  @@index([category])
+  @@index([year])
+}
+
+model ProjectContent {
+  projectId  String   @id
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  content    Json
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model ProjectAsset {
+  id           String   @id @default(cuid())
+  projectId    String
+  key          String
+  publicUrl    String
+  mimeType     String
+  sizeBytes    Int
+  kind         String
+  createdAt    DateTime @default(now())
+  uploadedById String?
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uploadedBy   User?    @relation("AssetUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([kind])
+}
+
+model Reflection {
+  id          String               @id @default(cuid())
+  date        String
+  title       String
+  body        String
+  tag         String
+  tagType     ReflectionTagType
+  tagHref     String?
+  visibility  ReflectionVisibility @default(PUBLIC)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  createdById String?
+  updatedById String?
+  createdBy   User?                @relation("ReflectionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy   User?                @relation("ReflectionUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([visibility, date])
+  @@index([tagType])
+}
+
+model SiteSettings {
+  id                 String   @id @default("default")
+  identity           Json
+  socialLinks        Json
+  footerLinks        Json
+  adminProfile       Json
+  siteInfo           Json
+  displayPreferences Json
+  visibilityDefaults Json
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  updatedById        String?
+  updatedBy          User?    @relation("SiteSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+model HomePageContent {
+  id          String   @id @default("default")
+  content     Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+  updatedBy   User?    @relation("HomePageContentUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+model AboutPageContent {
+  id          String   @id @default("default")
+  content     Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+  updatedBy   User?    @relation("AboutPageContentUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+model ContactMessage {
+  id          String               @id @default(cuid())
+  name        String
+  email       String
+  subject     String
+  message     String
+  inquiryType String               @default("General")
+  status      ContactMessageStatus @default(UNREAD)
+  archived    Boolean              @default(false)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([status, archived, createdAt])
+  @@index([inquiryType])
+}
+
+model ContactRateLimit {
+  id              String   @id @default(cuid())
+  fingerprint     String   @unique
+  attempts        Int      @default(0)
+  windowStartedAt DateTime
+  blockedUntil    DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([windowStartedAt])
+  @@index([blockedUntil])
+}
+
+model PasswordResetCode {
+  id          String   @id @default(cuid())
+  userId      String
+  codeHash    String
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  attempts    Int      @default(0)
+  requestedIp String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+  @@index([consumedAt])
+}
+
+model ActivityEvent {
+  id          String            @id @default(cuid())
+  type        ActivityEventType
+  actionLabel String
+  targetType  String?
+  targetId    String?
+  targetTitle String
+  detail      String
+  before      Json?
+  after       Json?
+  actorId     String?
+  actorLabel  String
+  createdAt   DateTime          @default(now())
+
+  @@index([type, createdAt])
+  @@index([targetType, targetId])
+}
+
+model AdminNotification {
+  id                String                  @id @default(cuid())
+  type              AdminNotificationType
+  title             String
+  description       String
+  status            AdminNotificationStatus @default(UNREAD)
+  archived          Boolean                 @default(false)
+  relatedTargetType String?
+  relatedTargetId   String?
+  actorId           String?
+  actorLabel        String?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  @@index([status, archived, createdAt])
+  @@index([type, createdAt])
+  @@index([relatedTargetType, relatedTargetId])
+}
+

@@ -1,0 +1,203 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: redloodle
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d redloodle']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    command: server /data --console-address ":9001"
+    ports:
+      - '9000:9000'
+      - '9001:9001'
+    volumes:
+      - minio_data:/data
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    restart: 'no'
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-redloodle-assets}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        until /usr/bin/mc alias set redloodle http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD; do
+          echo 'waiting for minio...'
+          sleep 2
+        done
+        /usr/bin/mc mb --ignore-existing redloodle/$$S3_BUCKET
+        /usr/bin/mc anonymous set download redloodle/$$S3_BUCKET || true
+        exit 0
+
+  app:
+    build:
+      context: .
+      target: dev
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: development
+      NEXT_TELEMETRY_DISABLED: '1'
+      PORT: 4028
+      HOSTNAME: 0.0.0.0
+      NEXTAUTH_URL: ${NEXTAUTH_URL}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ADMIN_USER_ID: ${ADMIN_USER_ID:-seed-admin}
+      ADMIN_RESET_PASSWORD_ON_SEED: ${ADMIN_RESET_PASSWORD_ON_SEED:-false}
+      PASSWORD_RESET_CODE_TTL_MINUTES: ${PASSWORD_RESET_CODE_TTL_MINUTES:-15}
+      PASSWORD_RESET_REQUEST_COOLDOWN_SECONDS: ${PASSWORD_RESET_REQUEST_COOLDOWN_SECONDS:-60}
+      PASSWORD_RESET_MAX_ATTEMPTS: ${PASSWORD_RESET_MAX_ATTEMPTS:-5}
+      PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS: ${PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS:-600}
+      PASSWORD_RESET_RATE_LIMIT_MAX_ATTEMPTS: ${PASSWORD_RESET_RATE_LIMIT_MAX_ATTEMPTS:-5}
+      PASSWORD_RESET_RATE_LIMIT_BLOCK_SECONDS: ${PASSWORD_RESET_RATE_LIMIT_BLOCK_SECONDS:-1800}
+      PASSWORD_RESET_MIN_FORM_FILL_SECONDS: ${PASSWORD_RESET_MIN_FORM_FILL_SECONDS:-2}
+      PASSWORD_RESET_FINGERPRINT_SALT: ${PASSWORD_RESET_FINGERPRINT_SALT:-redloodle-password-reset-guard}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Redloodle Auth}
+      MAIL_BRAND_NAME: ${MAIL_BRAND_NAME:-Redloodle}
+      CHOKIDAR_USEPOLLING: 'true'
+      WATCHPACK_POLLING: 'true'
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://postgres:postgres@db:5432/redloodle}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+      S3_BUCKET: ${S3_BUCKET:-redloodle-assets}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_PRESIGN_ENDPOINT: ${S3_PRESIGN_ENDPOINT:-http://localhost:9000}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-http://localhost:9000/redloodle-assets}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      S3_UPLOAD_MODE: ${S3_UPLOAD_MODE:-proxy}
+      UPLOADTHING_TOKEN: ${UPLOADTHING_TOKEN:-}
+      UPLOADTHING_APP_ID: ${UPLOADTHING_APP_ID:-}
+      UPLOADTHING_REGION: ${UPLOADTHING_REGION:-}
+      UPLOADTHING_CDN_HOST: ${UPLOADTHING_CDN_HOST:-ufs.sh}
+      UPLOADTHING_APP_ID_LOCATION: ${UPLOADTHING_APP_ID_LOCATION:-subdomain}
+      CONTACT_RATE_LIMIT_WINDOW_SECONDS: ${CONTACT_RATE_LIMIT_WINDOW_SECONDS:-600}
+      CONTACT_RATE_LIMIT_MAX_ATTEMPTS: ${CONTACT_RATE_LIMIT_MAX_ATTEMPTS:-5}
+      CONTACT_RATE_LIMIT_BLOCK_SECONDS: ${CONTACT_RATE_LIMIT_BLOCK_SECONDS:-1800}
+      CONTACT_MIN_FORM_FILL_SECONDS: ${CONTACT_MIN_FORM_FILL_SECONDS:-2}
+      CONTACT_MAX_LINKS: ${CONTACT_MAX_LINKS:-2}
+      CONTACT_FINGERPRINT_SALT: ${CONTACT_FINGERPRINT_SALT:-redloodle-contact-guard}
+    command: sh -lc "npm run db:generate && (npm run db:migrate:deploy || (npm run db:migrate:resolve:init && npm run db:migrate:deploy)) && npm run db:bootstrap && npm run dev"
+    ports:
+      - '4028:4028'
+    volumes:
+      - .:/app
+      - node_modules:/app/node_modules
+      - next_cache:/app/.next
+    healthcheck:
+      disable: true
+
+  app-prod:
+    profiles:
+      - prod
+    build:
+      context: .
+      target: runner
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: '1'
+      PORT: 4028
+      HOSTNAME: 0.0.0.0
+      NEXTAUTH_URL: ${NEXTAUTH_URL}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ADMIN_USER_ID: ${ADMIN_USER_ID:-seed-admin}
+      ADMIN_RESET_PASSWORD_ON_SEED: ${ADMIN_RESET_PASSWORD_ON_SEED:-false}
+      PASSWORD_RESET_CODE_TTL_MINUTES: ${PASSWORD_RESET_CODE_TTL_MINUTES:-15}
+      PASSWORD_RESET_REQUEST_COOLDOWN_SECONDS: ${PASSWORD_RESET_REQUEST_COOLDOWN_SECONDS:-60}
+      PASSWORD_RESET_MAX_ATTEMPTS: ${PASSWORD_RESET_MAX_ATTEMPTS:-5}
+      PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS: ${PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS:-600}
+      PASSWORD_RESET_RATE_LIMIT_MAX_ATTEMPTS: ${PASSWORD_RESET_RATE_LIMIT_MAX_ATTEMPTS:-5}
+      PASSWORD_RESET_RATE_LIMIT_BLOCK_SECONDS: ${PASSWORD_RESET_RATE_LIMIT_BLOCK_SECONDS:-1800}
+      PASSWORD_RESET_MIN_FORM_FILL_SECONDS: ${PASSWORD_RESET_MIN_FORM_FILL_SECONDS:-2}
+      PASSWORD_RESET_FINGERPRINT_SALT: ${PASSWORD_RESET_FINGERPRINT_SALT:-redloodle-password-reset-guard}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Redloodle Auth}
+      MAIL_BRAND_NAME: ${MAIL_BRAND_NAME:-Redloodle}
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://postgres:postgres@db:5432/redloodle}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+      S3_BUCKET: ${S3_BUCKET:-redloodle-assets}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_PRESIGN_ENDPOINT: ${S3_PRESIGN_ENDPOINT:-http://localhost:9000}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-http://localhost:9000/redloodle-assets}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      S3_UPLOAD_MODE: ${S3_UPLOAD_MODE:-proxy}
+      UPLOADTHING_TOKEN: ${UPLOADTHING_TOKEN:-}
+      UPLOADTHING_APP_ID: ${UPLOADTHING_APP_ID:-}
+      UPLOADTHING_REGION: ${UPLOADTHING_REGION:-}
+      UPLOADTHING_CDN_HOST: ${UPLOADTHING_CDN_HOST:-ufs.sh}
+      UPLOADTHING_APP_ID_LOCATION: ${UPLOADTHING_APP_ID_LOCATION:-subdomain}
+      CONTACT_RATE_LIMIT_WINDOW_SECONDS: ${CONTACT_RATE_LIMIT_WINDOW_SECONDS:-600}
+      CONTACT_RATE_LIMIT_MAX_ATTEMPTS: ${CONTACT_RATE_LIMIT_MAX_ATTEMPTS:-5}
+      CONTACT_RATE_LIMIT_BLOCK_SECONDS: ${CONTACT_RATE_LIMIT_BLOCK_SECONDS:-1800}
+      CONTACT_MIN_FORM_FILL_SECONDS: ${CONTACT_MIN_FORM_FILL_SECONDS:-2}
+      CONTACT_MAX_LINKS: ${CONTACT_MAX_LINKS:-2}
+      CONTACT_FINGERPRINT_SALT: ${CONTACT_FINGERPRINT_SALT:-redloodle-contact-guard}
+    ports:
+      - '4028:4028'
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q --spider http://127.0.0.1:4028/api/health || exit 1']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  node_modules:
+  next_cache:
+  postgres_data:
+  minio_data:
